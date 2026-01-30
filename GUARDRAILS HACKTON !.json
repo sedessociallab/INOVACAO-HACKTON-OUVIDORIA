@@ -1,0 +1,310 @@
+{
+  "name": "GUARDRAILS HACKTON !",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "// 1. Regex de Alta Performance para CPF\n// Explicação: Busca 3 números, seguidos de um separador opcional (. , - ou espaço), \n// repetindo o padrão, até os 2 dígitos verificadores finais.\n// O lookahead (?=[\\s.,!?;]|$) garante que ele capture o número mesmo seguido de pontuação.\nconst cpfRegex = /(?:\\d{3}[.\\s\\-\\,]{0,2}\\d{3}[.\\s\\-\\,]{0,2}\\d{3}[.\\s\\-\\,]{0,2}\\d{2})(?=[.\\s\\-\\,!;]|$)/g;\n\nreturn items.filter(item => {\n  // Convertemos o objeto JSON completo em string para não escapar nada em campos aninhados\n  const content = JSON.stringify(item.json);\n\n  // Executamos a busca\n  const matches = content.match(cpfRegex);\n\n  if (matches) {\n    // Filtro de limpeza: removemos tudo que não é número para validar se restaram 11 dígitos\n    // Isso evita que sequências aleatórias de números menores sejam barradas\n    const hasValidPattern = matches.some(match => {\n      const numbersOnly = match.replace(/\\D/g, '');\n      return numbersOnly.length === 11;\n    });\n\n    // Se encontrou algo que parece um CPF (11 dígitos), removemos o item (return false)\n    if (hasValidPattern) return false;\n  }\n\n  // Se não encontrou nada, o item passa (return true)\n  return true;\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -96,
+        -208
+      ],
+      "id": "92e33d27-809b-4a8c-95cd-124bec87b1e4",
+      "name": "validador_cpf"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Regex de Alta Performance para CNPJ\n// Explicação: \n// - \\b: Garante que comece no limite de uma palavra/número.\n// - Padrão: 2 dígitos + sep + 3 dígitos + sep + 3 dígitos + sep + 4 dígitos + sep + 2 dígitos.\n// - [.\\s\\-\\/]{0,2}: Permite ponto, espaço, traço ou barra (até 2 caracteres entre os blocos).\nconst cnpjRegex = /(?:\\d{2}[.\\s\\-\\/]{0,2}\\d{3}[.\\s\\-\\/]{0,2}\\d{3}[.\\s\\-\\/]{0,2}\\d{4}[.\\s\\-\\/]{0,2}\\d{2})(?=[.\\s\\-\\,!;]|$)/g;\n\nreturn items.filter(item => {\n  // Converte o JSON para string para busca global\n  const content = JSON.stringify(item.json);\n\n  // Busca todos os padrões que se assemelham a um CNPJ\n  const matches = content.match(cnpjRegex);\n\n  if (matches) {\n    // Validação de segurança: limpa e conta se existem exatamente 14 números\n    const hasValidPattern = matches.some(match => {\n      const numbersOnly = match.replace(/\\D/g, '');\n      return numbersOnly.length === 14;\n    });\n\n    // Se encontrou 14 dígitos em sequência (com ou sem máscara), bloqueia o item\n    if (hasValidPattern) return false;\n  }\n\n  // Se estiver limpo, permite a passagem\n  return true;\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -96,
+        -96
+      ],
+      "id": "017497d6-473a-4811-8fd5-ff81cf1bffa1",
+      "name": "validador_cnpj"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Regex de Alta Performance para Telefone Brasileiro\n// Explicação:\n// - (?:\\+?55\\s?)?: Captura opcional de +55 ou 55 com espaço.\n// - (?:\\(?\\d{2}\\)?\\s?)?: Captura DDD com ou sem parênteses e espaços.\n// - (?:9\\s?\\d{4}[-\\s.]?\\d{4}|[2-8]\\d{3}[-\\s.]?\\d{4}): \n//   - Lado A: Celulares começando com 9 + 8 dígitos.\n//   - Lado B: Fixos (começam de 2 a 8) + 7 dígitos.\n// - (?=[.\\s\\-\\,!;]|$): Lookahead para não perder o número se houver ponto final.\nconst telRegex = /(?:\\+?55\\s?)?(?:\\(?\\d{2}\\)?\\s?)?(?:9\\s?\\d{4}[-\\s.]?\\d{4}|[2-8]\\d{3}[-\\s.]?\\d{4})(?=[.\\s\\-\\,!;]|$)/g;\n\nreturn items.filter(item => {\n  // Converte o JSON para string para varredura total\n  const content = JSON.stringify(item.json);\n\n  // Busca todos os padrões de telefone\n  const matches = content.match(telRegex);\n\n  if (matches) {\n    // Validação de profundidade:\n    // Removemos tudo que não é número e verificamos se tem entre 10 e 13 dígitos\n    // (10 = Fixo com DDD, 11 = Celular com DDD, 12/13 = Com prefixo 55)\n    const hasValidPhone = matches.some(match => {\n      const numbersOnly = match.replace(/\\D/g, '');\n      return numbersOnly.length >= 10 && numbersOnly.length <= 13;\n    });\n\n    if (hasValidPhone) return false; // Bloqueia o item\n  }\n\n  return true; // Passa o item\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -96,
+        -544
+      ],
+      "id": "e40f1d8e-4c02-4379-a7e7-3870ecc85b9a",
+      "name": "validador_phone"
+    },
+    {
+      "parameters": {
+        "jsCode": "/**\n * VALIDADOR DE ENDEREÇO VERSÃO 6.0 - FOCO TOTAL EM ABREVIAÇÕES DO DF\n * Cobre: nº, Lt, Lote, Conj, Águas Claras, CEP, Apto, etc.\n */\n\nconst enderecoRegex = {\n  // 1. CEP: 00000-000 ou 00000000\n  cep: /\\b\\d{5}[-\\s]?\\d{3}\\b/g,\n  \n  // 2. Lotes e Números (nº, num, lt., lote)\n  // [.\\s]? permite que tenha ponto ou não após a abreviação\n  loteNumero: /\\b(N[º°O]\\.?|NUM\\.?|LT\\.?|LOTE|CASA)\\s*\\d+[A-Z]?\\b/gi,\n  \n  // 3. Apartamentos e Conjuntos (Apto, Apt, Conj, Conjunto)\n  moradia: /\\b(APT[O]?\\.?|CONJ\\.?|CONJUNTO|BL\\.?|BLOCO|SALA|LOJA)\\s*([A-Z]|\\d+)/gi,\n  \n  // 4. Cidades Satélites e Setores (Águas Claras, SQS, etc.)\n  // O final [.\\s,]? captura o ponto final grudado no nome da cidade\n  localidadesDF: /\\b(AGUAS\\s+CLARAS|NOROESTE|SUDOESTE|TAGUATINGA|SAMAMBAIA|GUARA|CEILANDIA|PLANALTINA|GAMA)[.\\s,]?\\b/gi,\n  \n  // 5. Siglas de Endereço DF (SQS, SQN, QR, QE, etc)\n  siglasDF: /\\b(SQ[SNW]|CL[SNW]|SHI[SN]|SCLN|SCRN|QE|QR|QN|Q|QD|QUADRA)\\b\\s*([A-Z]|\\d+)/gi,\n  \n  // 6. Rótulos e Logradouros Gerais\n  geral: /\\b(END\\.?|ENDERECO|RUA|AV\\.?|AVENIDA|ROD\\.?|RODOVIA)\\b/gi\n};\n\nreturn items.filter(item => {\n  // Converte o JSON para string e normaliza\n  let content = JSON.stringify(item.json)\n    .normalize(\"NFD\")\n    .replace(/[\\u0300-\\u036f]/g, \"\") // Remove acentos (Águas -> Aguas)\n    .toUpperCase();\n\n  // Verifica cada regra\n  const isSensitive = Object.values(enderecoRegex).some(regex => {\n    regex.lastIndex = 0; // Reset para busca global\n    return regex.test(content);\n  });\n\n  // Se encontrar padrão de endereço, descarta o item\n  return !isSensitive;\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -96,
+        32
+      ],
+      "id": "aefa1319-5a78-4082-9476-51a9479d6cd8",
+      "name": "validador_adress"
+    },
+    {
+      "parameters": {
+        "jsCode": "/**\n * VALIDADOR DE E-MAIL VERSÃO 2.0 - SEGURANÇA MÁXIMA\n * Captura e-mails padrão, subdomínios e variações de escrita.\n */\n\nconst emailRegex = {\n  // 1. Padrão RFC (O mais completo para uso comum)\n  // Captura: usuario@dominio.com, nome.sobrenome@empresa.com.br, etc.\n  padrao: /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+/g,\n\n  // 2. Captura e-mails \"disfarçados\" ou mal formatados\n  // Captura: usuario [at] gmail . com ou usuario(at)gmail.com\n  disfarcado: /[a-zA-Z0-9._%+-]+\\s*([@\\[\\(]at[\\]\\)]|[@])\\s*[a-zA-Z0-9.-]+\\s*\\.\\s*[a-zA-Z]{2,}/gi\n};\n\nreturn items.filter(item => {\n  // Convertemos o JSON para string\n  const content = JSON.stringify(item.json);\n\n  // Verificamos os dois padrões\n  const hasEmail = emailRegex.padrao.test(content) || emailRegex.disfarcado.test(content);\n\n  // Se encontrar um e-mail, o item é descartado (return false)\n  return !hasEmail;\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -96,
+        -368
+      ],
+      "id": "68e8adc2-bd5d-4f1f-afd7-6db5e56cd27b",
+      "name": "validador_MAIL"
+    },
+    {
+      "parameters": {
+        "jsCode": "/**\n * VALIDADOR DE DATA DE NASCIMENTO\n * Foco: Identificar datas de nascimento por contexto e padrão numérico.\n */\n\nconst dataRegex = {\n  // 1. Padrão DD/MM/AAAA ou DD-MM-AAAA ou DD.MM.AAAA\n  // Captura anos de 1920 até 2026 (ajustado para o ano atual)\n  padraoBrasil: /\\b(0[1-9]|[12][0-9]|3[01])[\\/\\-\\.](0[1-9]|1[012])[\\/\\-\\.](19[2-9]\\d|20[0-2]\\d)\\b/g,\n\n  // 2. Datas por extenso (ex: 10 de Janeiro de 1990)\n  porExtenso: /\\b\\d{1,2}\\s+de\\s+(janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\\s+de\\s+(19|20)\\d{2}\\b/gi,\n\n  // 3. Palavras-chave de contexto (Nascimento, Nascido em, Nasc:)\n  contexto: /\\b(NASC\\.?|NASCIMENTO|NASCIDO|DATA|ANIVERSARIO)\\b\\s*[:\\-]?\\s*(\\b\\d{1,2}[\\/\\-\\.]\\d{1,2}[\\/\\-\\.]\\d{2,4}\\b)/gi\n};\n\nreturn items.filter(item => {\n  // Normaliza o conteúdo (remove acentos e padroniza caixa alta)\n  let content = JSON.stringify(item.json)\n    .normalize(\"NFD\")\n    .replace(/[\\u0300-\\u036f]/g, \"\")\n    .toUpperCase();\n\n  // Verifica se bate com algum padrão de data sensível\n  const isSensitive = Object.values(dataRegex).some(regex => {\n    regex.lastIndex = 0;\n    return regex.test(content);\n  });\n\n  // Se for data de nascimento provável, bloqueia (return false)\n  return !isSensitive;\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -96,
+        208
+      ],
+      "id": "7ed77bcf-80cc-4b2d-aa87-fcc9c3b9a4ca",
+      "name": "validador_dob"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "1ecfe6ad-88a9-444e-9787-334cc30e1151",
+              "leftValue": "={{ $json.query.pergunta }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        160,
+        192
+      ],
+      "id": "f9968576-3ace-4482-94c0-8a5292408934",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "path": "605dad7d-6ac4-4a24-a3cd-7669987cf5af",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -352,
+        -528
+      ],
+      "id": "b2185523-61f8-4083-be46-e22873b7e14b",
+      "name": "Webhook5",
+      "webhookId": "c792d2df-e67e-4d25-a642-28d2369133cc"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "solicitação enviada com sucesso !",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        352,
+        -96
+      ],
+      "id": "43f5e87d-9501-43d9-bc0b-bd3f515311b8",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "contem dados sensíveis !",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        368,
+        272
+      ],
+      "id": "a7d2a9c4-345d-4783-ae72-10904918d7b9",
+      "name": "Respond to Webhook1"
+    }
+  ],
+  "pinData": {
+    "Webhook5": [
+      {
+        "json": {
+          "headers": {
+            "host": "evon8n-n8n-webhook.rwezkp.easypanel.host",
+            "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36",
+            "accept": "application/json",
+            "accept-encoding": "gzip, deflate, br, zstd",
+            "accept-language": "pt-PT,pt;q=0.9,en-US;q=0.8,en;q=0.7",
+            "origin": "https://19snxjgs75qad0onas293kc012jc87cd5gj62txxvi2k8n9avk-h858592233.scf.usercontent.goog",
+            "priority": "u=1, i",
+            "sec-ch-ua": "\"Not(A:Brand\";v=\"8\", \"Chromium\";v=\"144\", \"Google Chrome\";v=\"144\"",
+            "sec-ch-ua-mobile": "?0",
+            "sec-ch-ua-platform": "\"Windows\"",
+            "sec-fetch-dest": "empty",
+            "sec-fetch-mode": "cors",
+            "sec-fetch-site": "cross-site",
+            "x-forwarded-for": "131.72.222.134",
+            "x-forwarded-host": "evon8n-n8n-webhook.rwezkp.easypanel.host",
+            "x-forwarded-port": "443",
+            "x-forwarded-proto": "https",
+            "x-forwarded-server": "2bcdb8ac9437",
+            "x-real-ip": "131.72.222.134"
+          },
+          "params": {},
+          "query": {
+            "pergunta": "Gostaria de saber se o Hospital de Base possui estoque do medicamento Insulina Glargina hoje.",
+            "timestamp": "2026-01-28T14:06:10.364Z"
+          },
+          "body": {},
+          "webhookUrl": "https://evon8n-n8n-webhook.rwezkp.easypanel.host/webhook/605dad7d-6ac4-4a24-a3cd-7669987cf5af",
+          "executionMode": "production"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ]
+  },
+  "connections": {
+    "validador_cpf": {
+      "main": [
+        [
+          {
+            "node": "validador_cnpj",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "validador_phone": {
+      "main": [
+        [
+          {
+            "node": "validador_MAIL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "validador_MAIL": {
+      "main": [
+        [
+          {
+            "node": "validador_cpf",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "validador_cnpj": {
+      "main": [
+        [
+          {
+            "node": "validador_adress",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "validador_adress": {
+      "main": [
+        [
+          {
+            "node": "validador_dob",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "validador_dob": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook5": {
+      "main": [
+        [
+          {
+            "node": "validador_phone",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "05c706cb-8d02-4287-ab95-4b0ed6066a0e",
+  "meta": {
+    "instanceId": "7fe6b670d353d21bd24c2ee39f28916c58842f56c12a5c250ccaaa24dbc7cd0a"
+  },
+  "id": "AelQ6iT280pA9hYn",
+  "tags": []
+}
